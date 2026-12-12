@@ -5,7 +5,7 @@ on:
       instagram_url:
         description: "Full Instagram post or Reel URL (e.g. https://www.instagram.com/reel/DgmuiDlsO1v/)"
         required: true
-        default: "https://www.instagram.com/reel/DgmuiDlsO1v/"
+        default: "https://www.instagram.com/reel/DgmuiDlsO1v/?lqvp=MWc2aG8xODU0c2F0YQ=="
 
 jobs:
   generate:
