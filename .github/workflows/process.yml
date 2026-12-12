@@ -1,0 +1,89 @@
+
+name: ViewTest Backend
+
+on:
+  workflow_dispatch:
+    inputs:
+      instagram_url:
+        description: Instagram post or reel URL
+        required: true
+        type: string
+      quantity:
+        description: Requested test quantity
+        required: true
+        type: choice
+        options:
+          - "100"
+          - "200"
+          - "300"
+          - "400"
+
+permissions:
+  contents: read
+
+jobs:
+  process:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Validate request
+        id: validate
+        env:
+          INSTAGRAM_URL: ${{ inputs.instagram_url }}
+          QUANTITY: ${{ inputs.quantity }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          from urllib.parse import urlparse
+
+          url = os.environ["INSTAGRAM_URL"]
+          quantity = os.environ["QUANTITY"]
+
+          parsed = urlparse(url)
+
+          valid_domain = parsed.hostname in (
+              "instagram.com",
+              "www.instagram.com"
+          )
+
+          valid_path = re.match(
+              r"^/(p|reel|reels)/[A-Za-z0-9_-]+/?$",
+              parsed.path
+          )
+
+          if parsed.scheme != "https" or not valid_domain or not valid_path:
+              raise SystemExit("Invalid Instagram post URL")
+
+          if quantity not in ("100", "200", "300", "400"):
+              raise SystemExit("Invalid quantity")
+
+          print("Request validated successfully")
+          print("Post:", url)
+          print("Quantity:", quantity)
+          PY
+
+      - name: Record test request
+        run: |
+          mkdir -p result
+
+          cat > result/request.txt <<EOF
+          ViewTest Request
+          Date: $(date -u)
+          Status: VALIDATED
+          Quantity: ${{ inputs.quantity }}
+          Instagram URL: ${{ inputs.instagram_url }}
+
+          No views have been ordered.
+          This workflow only validates and records requests.
+          EOF
+
+      - name: Save request record
+        uses: actions/upload-artifact@v4
+        with:
+          name: viewtest-request-${{ github.run_number }}
+          path: result/request.txt
+          retention-days: 7
+
+      - name: Finish
+        run: echo "ViewTest backend completed successfully."
