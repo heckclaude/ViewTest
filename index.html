@@ -31,7 +31,7 @@ a{color:inherit}.shell{max-width:1120px;margin:auto;padding:26px 22px 60px}.top{
 </main>
 <script>
 const $=s=>document.querySelector(s), key="viewtest.history.v1";
-function validInstagramUrl(raw){try{const u=new URL(raw);if(u.protocol!=="https:"||!["instagram.com","www.instagram.com"].includes(u.hostname.toLowerCase()))return false;return /^\/(p|reel|reels)\/[A-Za-z0-9_-]+\/?$/.test(u.pathname)}catch{return false}}
+function validInstagramUrl(raw){try{const u=new URL(raw);if(u.protocol!=="https:"||!["instagram.com","www.instagram.com"].includes(u.hostname.toLowerCase()))return false;return /^\\/(p|reel|reels)\\/[A-Za-z0-9_-]+\\/?$/.test(u.pathname)}catch{return false}}
 function load(){try{const x=JSON.parse(localStorage.getItem(key)||"[]");return Array.isArray(x)?x:[]}catch{return[]}}
 function render(){const items=load();$("#count").textContent=items.length;$("#last").textContent=items[0]?new Date(items[0].time).toLocaleDateString():"—";$("#history").innerHTML=items.length?items.slice(0,8).map(x=>'<div class="item"><div><b>'+escapeHtml(x.kind.toUpperCase())+' · '+x.quantity+'</b><small>'+escapeHtml(x.shortcode)+' · '+new Date(x.time).toLocaleString()+'</small></div><span class="pill">Prepared</span></div>').join(""):'<div class="empty">No requests yet.</div>'}
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
