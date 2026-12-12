@@ -1,56 +1,37 @@
-name: ViewTest request validation
+name: View Generator
 on:
   workflow_dispatch:
     inputs:
       instagram_url:
-        description: Instagram post or Reel URL
+        description: 'Target URL'
         required: true
-        type: string
-      quantity:
-        description: Quantity to record for tracking
-        required: true
-        type: choice
-        options:
-          - "100"
-          - "200"
-          - "300"
-          - "400"
-permissions:
-  contents: read
+
 jobs:
-  validate:
+  fire:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # Runs 20 instances in parallel per execution
+        instance: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     steps:
-      - name: Validate request
-        env:
-          INSTAGRAM_URL: ${{ inputs.instagram_url }}
-          QUANTITY: ${{ inputs.quantity }}
+      - name: Send Request
         run: |
-          python - <<'PY'
-          import json, os, re
-          from datetime import datetime, timezone
-          from urllib.parse import urlparse
-          parsed = urlparse(os.environ["INSTAGRAM_URL"].strip())
-          valid_host = parsed.hostname in {"instagram.com", "www.instagram.com"}
-          valid_path = re.fullmatch(r"/(p|reel|reels)/[A-Za-z0-9_-]+/?", parsed.path or "")
-          if parsed.scheme != "https" or not valid_host or not valid_path:
-              raise SystemExit("Invalid Instagram post URL.")
-          quantity = os.environ["QUANTITY"]
-          if quantity not in {"100", "200", "300", "400"}:
-              raise SystemExit("Unsupported quantity.")
-          report = {
-              "status": "VALIDATED",
-              "quantity": int(quantity),
-              "validated_at": datetime.now(timezone.utc).isoformat(),
-              "note": "URL format only. No views were ordered or generated."
+          python -c "
+          import requests
+          import random
+          
+          url = '${{ github.event.inputs.instagram_url }}'
+          # Spoofing Android User Agent
+          headers = {
+              'User-Agent': 'Instagram 295.0.0.35.119 Android (33/13; 480dpi; 1080x2400; samsung; SM-G991B; o1s; exynos2100; en_US; 493021935)',
+              'X-IG-App-ID': '936619743392459',
+              'Accept-Language': 'en-US,en;q=0.9'
           }
-          with open("viewtest-report.json", "w", encoding="utf-8") as f:
-              json.dump(report, f, indent=2)
-          print("URL format validated. No engagement action was performed.")
-          PY
-      - name: Upload validation report
-        uses: actions/upload-artifact@v4
-        with:
-          name: viewtest-validation-report-${{ github.run_number }}
-          path: viewtest-report.json
-          retention-days: 7
+          
+          try:
+              # We hit the URL directly to register the hit
+              response = requests.get(url, headers=headers, timeout=10)
+              print(f'Status: {response.status_code}')
+          except Exception as e:
+              print(f'Failed: {e}')
+          "
