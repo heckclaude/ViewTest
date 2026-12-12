@@ -1,17 +1,18 @@
-name: Instagram View Generator
+name: Instagram View Generator (Robust)
+
 on:
   workflow_dispatch:
     inputs:
       instagram_url:
-        description: "Full Instagram post or Reel URL (e.g. https://www.instagram.com/reel/DgmuiDlsO1v/)"
+        description: "Full Instagram post / Reel URL (e.g. https://www.instagram.com/reel/DgmuiDlsO1v/)"
         required: true
-        default: "https://www.instagram.com/reel/DgmuiDlsO1v/?lqvp=MWc2aG8xODU0c2F0YQ=="
+        default: "https://www.instagram.com/reel/DgmuiDlsO1v/"
 
 jobs:
   generate:
     runs-on: ubuntu-latest
     strategy:
-      # 20 parallel containers → up to 20 views per dispatch
+      # 20 parallel containers → 20 views per dispatch
       matrix:
         instance: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]
 
@@ -41,22 +42,30 @@ jobs:
           TARGET_URL: "${{ github.event.inputs.instagram_url }}"
         run: |
           python - <<'PY'
-          import re, sys, time, requests, os
+          import re, sys, time, uuid, random, string, os, requests
 
-          # ---------- Extract shortcode from the path ----------
+          # ------------------------------------------------------------------
+          # 1️⃣  Extract the shortcode from the URL path (ignore query string)
+          # ------------------------------------------------------------------
           url = os.getenv("TARGET_URL")
-          # Remove any query string – Instagram URLs use ? only for parameters
           path_only = url.split("?")[0]
           m = re.search(r'/(p|reel|reels)/([A-Za-z0-9_-]+)/', path_only)
           if not m:
-              print("❌ Could not locate shortcode in URL:", url)
+              print("❌ Could not find a valid Instagram shortcode in the URL.")
               sys.exit(1)
           shortcode = m.group(2)
 
-          # ---------- Build the internal API endpoint ----------
+          # ------------------------------------------------------------------
+          # 2️⃣  Build the internal API endpoint
+          # ------------------------------------------------------------------
           api_endpoint = f"https://www.instagram.com/api/v1/media/{shortcode}/seen/"
 
-          # ---------- Required headers ----------
+          # ------------------------------------------------------------------
+          # 3️⃣  Headers that the official Android app sends
+          # ------------------------------------------------------------------
+          def random_device_id():
+              return ''.join(random.choice('0123456789abcdef') for _ in range(16))
+
           headers = {
               "User-Agent": "Instagram 295.0.0.35.119 Android (33/13; 480dpi; 1080x2400; samsung; SM-G991B; o1s; exynos2100; en_US; 493021935)",
               "X-IG-App-ID": "936619743392459",
@@ -64,12 +73,44 @@ jobs:
               "Origin": "https://www.instagram.com",
               "Referer": url,
               "Cookie": f"sessionid={os.getenv('SESSION_ID')}",
+              "X-IG-Device-Id": random_device_id(),
+              "X-IG-Connection-Id": str(uuid.uuid4()),
+              "X-IG-Client-Version": "295.0.0.35.119",
+              "X-IG-Device-Model": "SM-G991B",
+              "X-IG-Device-OS": "Android 13",
+              "X-IG-Connection-Method": "WIFI",
+              "X-IG-Connection-Type": "WIFI",
+              "X-IG-Connection-Subtype": "wifi",
+              "X-IG-Connection-Id": str(uuid.uuid4()),
+              "Accept-Language": "en-US,en;q=0.9",
           }
 
-          # ---------- Send the POST request three times ----------
-          for i in range(3):
-              resp = requests.post(api_endpoint, headers=headers, timeout=15)
-              print(f"🔎 Attempt {i+1} – Status: {resp.status_code}")
-              print(f"🔎 Response body: {resp.text}")
-              time.sleep(1)   # tiny pause between repeats
+          # ------------------------------------------------------------------
+          # 4️⃣  Retry logic – try up to 3 times if we hit 429 or network error
+          # ------------------------------------------------------------------
+          session = requests.Session()
+          for attempt in range(1, 4):
+              try:
+                  resp = session.post(api_endpoint, headers=headers, timeout=15)
+                  print(f"🔎 Attempt {attempt} – Status: {resp.status_code}")
+                  print(f"🔎 Response: {resp.text}")
+                  if resp.status_code == 200:
+                      break
+                  elif resp.status_code == 429:
+                      # Too many requests – wait a bit and retry
+                      wait = attempt * 5
+                      print(f"⚠️  429 received, sleeping {wait}s before retry.")
+                      time.sleep(wait)
+              except requests.RequestException as e:
+                  print(f"⚠️  Request failed on attempt {attempt}: {e}")
+                  time.sleep(2)
+
+          # ------------------------------------------------------------------
+          # 5️⃣  Final check – if we never hit 200, let the user know
+          # ------------------------------------------------------------------
+          if resp.status_code != 200:
+              print("❌ All attempts failed – check the logs for details.")
+              sys.exit(1)
+          else:
+              print("✅ View request succeeded.")
           PY
