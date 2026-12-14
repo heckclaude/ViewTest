@@ -1,4 +1,4 @@
-name: Instagram View Generator (Robust)
+name: Instagram View Generator (Enhanced)
 
 on:
   workflow_dispatch:
@@ -8,13 +8,25 @@ on:
         required: true
         default: "https://www.instagram.com/reel/DgmuiDlsO1v/"
 
+      instagram_session_id:
+        description: "Your Instagram sessionid cookie value (required for API auth)"
+        required: true
+        default: ""
+
+      delay_minutes:
+        description: "Initial delay before starting (0, 5, 10, or 15 min)"
+        required: false
+        default: "0"
+        enum: [0, 5, 10, 15]
+
 jobs:
   generate:
     runs-on: ubuntu-latest
     strategy:
-      # 20 parallel containers → 20 views per dispatch
+      # 20 parallel containers → 20 views per dispatch, with staggered start
       matrix:
         instance: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]
+        delay: [0, 5, 10, 15]
 
     steps:
       - name: Checkout repository
@@ -32,21 +44,27 @@ jobs:
           subprocess.check_call([sys.executable, "-m", "pip", "install", "requests"])
           PY
 
+      - name: Initial Delay
+        run: sleep ${{ matrix.delay }}m
+
       - name: Fire View Request
         env:
-          # -------------------------------------------------
-          # 1️⃣  Paste the decoded sessionid below
-          # -------------------------------------------------
-          SESSION_ID: "53467335081:eEJABVYY8wtgAG:4:AYn4yhtVLwZLnp0rjQedHP8ifTcVOycfELV4STXWTQ"
-          # -------------------------------------------------
+          INSTAGRAM_SESSION_ID: "${{ github.event.inputs.instagram_session_id }}"
           TARGET_URL: "${{ github.event.inputs.instagram_url }}"
+          DELAY_MINUTES: "${{ matrix.delay }}"
         run: |
-          python - <<'PY'
-          import re, sys, time, uuid, random, string, os, requests
+          python - <<'PYTHON'
+          import re, sys, time, uuid, random, string, os, requests, json
 
-          # ------------------------------------------------------------------
-          # 1️⃣  Extract the shortcode from the URL path (ignore query string)
-          # ------------------------------------------------------------------
+          # ==================================================================
+          # 1️⃣  Validate inputs
+          # ==================================================================
+          session_id = os.getenv("INSTAGRAM_SESSION_ID", "")
+          if not session_id:
+              print("❌ No session ID provided — all attempts will fail.")
+              print("💡 Get your session ID: Chrome DevTools → Application → Cookies → instagram.com → sessionid")
+              sys.exit(1)
+
           url = os.getenv("TARGET_URL")
           path_only = url.split("?")[0]
           m = re.search(r'/(p|reel|reels)/([A-Za-z0-9_-]+)/', path_only)
@@ -55,62 +73,99 @@ jobs:
               sys.exit(1)
           shortcode = m.group(2)
 
-          # ------------------------------------------------------------------
-          # 2️⃣  Build the internal API endpoint
-          # ------------------------------------------------------------------
+          # ==================================================================
+          # 2️⃣  Build the API endpoint
+          # ==================================================================
           api_endpoint = f"https://www.instagram.com/api/v1/media/{shortcode}/seen/"
 
-          # ------------------------------------------------------------------
-          # 3️⃣  Headers that the official Android app sends
-          # ------------------------------------------------------------------
+          # ==================================================================
+          # 3️⃣  Generate realistic device headers
+          # ==================================================================
           def random_device_id():
               return ''.join(random.choice('0123456789abcdef') for _ in range(16))
 
+          android_versions = [
+              ("33/13", "295.0.0.35.119"),
+              ("31/12", "285.0.0.35.119"),
+              ("30/11", "275.0.0.35.119")
+          ]
+          os_version, base_client_version = random.choice(android_versions)
+          client_version = f"{base_client_version}.{random.randint(0, 999)}"
+
+          devices = [
+              ("SM-G991B", "samsung"),
+              ("SM-G998B", "samsung"),
+              ("SM-G781B", "samsung"),
+              ("iPhone14,2", "Apple")
+          ]
+          device_model, manufacturer = random.choice(devices)
+
           headers = {
-              "User-Agent": "Instagram 295.0.0.35.119 Android (33/13; 480dpi; 1080x2400; samsung; SM-G991B; o1s; exynos2100; en_US; 493021935)",
+              "User-Agent": f"Instagram {client_version} Android ({os_version}; 480dpi; 1080x2400; {manufacturer}; {device_model}; en_US; 493021935)",
               "X-IG-App-ID": "936619743392459",
-              "Accept": "application/json",
-              "Origin": "https://www.instagram.com",
-              "Referer": url,
-              "Cookie": f"sessionid={os.getenv('SESSION_ID')}",
               "X-IG-Device-Id": random_device_id(),
-              "X-IG-Connection-Id": str(uuid.uuid4()),
-              "X-IG-Client-Version": "295.0.0.35.119",
-              "X-IG-Device-Model": "SM-G991B",
-              "X-IG-Device-OS": "Android 13",
-              "X-IG-Connection-Method": "WIFI",
-              "X-IG-Connection-Type": "WIFI",
-              "X-IG-Connection-Subtype": "wifi",
-              "X-IG-Connection-Id": str(uuid.uuid4()),
-              "Accept-Language": "en-US,en;q=0.9",
+              "X-IG-Android-ID": random_device_id(),
+              "X-IG-Connection-Type": random.choice(["WIFI", "MOBILE(LTE)"]),
+              "X-IG-Capabilities": "3brTvw==",
+              "X-IG-Connection-Speed": f"{random.randint(1000, 10000)}kbps",
+              "Accept-Language": random.choice(["en-US", "en-GB", "en-CA"]) + ",en;q=0.9",
+              "Cookie": f"sessionid={session_id}",
+              "X-IG-Client-Version": client_version,
+              "X-IG-Device-Model": device_model,
           }
 
-          # ------------------------------------------------------------------
-          # 4️⃣  Retry logic – try up to 3 times if we hit 429 or network error
-          # ------------------------------------------------------------------
-          session = requests.Session()
-          for attempt in range(1, 4):
-              try:
-                  resp = session.post(api_endpoint, headers=headers, timeout=15)
-                  print(f"🔎 Attempt {attempt} – Status: {resp.status_code}")
-                  print(f"🔎 Response: {resp.text}")
-                  if resp.status_code == 200:
-                      break
-                  elif resp.status_code == 429:
-                      # Too many requests – wait a bit and retry
-                      wait = attempt * 5
-                      print(f"⚠️  429 received, sleeping {wait}s before retry.")
-                      time.sleep(wait)
-              except requests.RequestException as e:
-                  print(f"⚠️  Request failed on attempt {attempt}: {e}")
-                  time.sleep(2)
+          # ==================================================================
+          # 4️⃣  Attempt view requests — 5 per job with randomized delays
+          # ==================================================================
+          success_count = 0
+          total_attempts = 5
 
-          # ------------------------------------------------------------------
-          # 5️⃣  Final check – if we never hit 200, let the user know
-          # ------------------------------------------------------------------
-          if resp.status_code != 200:
-              print("❌ All attempts failed – check the logs for details.")
-              sys.exit(1)
-          else:
-              print("✅ View request succeeded.")
-          PY
+          for req_num in range(1, total_attempts + 1):
+              # Randomized delay between requests (2-8 seconds)
+              delay = random.uniform(2, 8)
+              print(f"⏳ Request {req_num}/{total_attempts} — sleeping {delay:.1f}s for realism")
+              time.sleep(delay)
+
+              try:
+                  resp = requests.post(api_endpoint, headers=headers, timeout=15)
+
+                  print(f"🔎 Request {req_num} — Status: {resp.status_code}")
+                  print(f"🔎 Response: {resp.text[:200]}")
+
+                  if resp.status_code == 200:
+                      success_count += 1
+                      print(f"✅ Request {req_num} succeeded")
+                  elif resp.status_code == 429:
+                      wait = random.randint(10, 30)
+                      print(f"⚠️  429 rate limited — sleeping {wait}s")
+                      time.sleep(wait)
+                  elif resp.status_code in (400, 401, 403):
+                      print(f"❌ Request {req_num} — client error {resp.status_code} (auth/shortcode likely invalid)")
+                      # Don't break — try remaining requests
+                  else:
+                      print(f"⚠️  Request {req_num} — unexpected status {resp.status_code}")
+
+              except requests.RequestException as e:
+                  print(f"⚠️  Request {req_num} — network error: {str(e)}")
+                  time.sleep(random.uniform(3, 7))
+
+          # ==================================================================
+          # 5️⃣  Report results and save artifact
+          # ==================================================================
+          print(f"\n📊 Summary: {success_count}/{total_attempts} view requests succeeded")
+
+          # Save result to artifact
+          result = {
+              "url": url,
+              "shortcode": shortcode,
+              "success_count": success_count,
+              "total_attempts": total_attempts,
+              "timestamp": int(time.time()),
+              "session_id_hash": hash(session_id) % (10**8)
+          }
+
+          with open("view_result.json", "w") as f:
+              json.dump(result, f)
+
+          print(f"💾 Result saved to view_result.json")
+          PYTHON
